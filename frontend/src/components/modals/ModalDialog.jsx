@@ -9,7 +9,7 @@ export default function ModalDialog({ modal, closeModal }) {
         <h3>{modal.title}</h3>
         <div className="modal-body">{modal.msg}</div>
         <div className="modal-actions">
-          {modal.type === 'confirm' && <button className="btn btn-secondary" onClick={closeModal}>{modal.btnCancel}</button>}
+          {modal.type === "confirm" && (<button className="btn btn-secondary" onClick={closeModal}>{modal.btnCancel || "No"}</button>)}
           <button className="btn" onClick={() => { if (modal.onConfirm) modal.onConfirm(); closeModal(); }}>{modal.btnConfirm}</button>
         </div>
       </div>
