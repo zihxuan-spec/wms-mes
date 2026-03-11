@@ -1,0 +1,447 @@
+1. 系統整體在做什麼
+
+這是一個把 倉庫 WMS 和 生產 MES 接在一起的系統。
+
+它處理的核心流程是：
+
+Inbound 入庫 → 貨架管理 → Turnover 周轉/領料 → 生產 MES → Packaging 包裝重組 → Outbound 出貨
+
+同時它還支援：
+	•	不同包材走不同流程
+	•	棧板拆分成單桶
+	•	單桶再重新組回新棧板
+	•	重複使用包材追蹤
+	•	中英文切換
+	•	倉庫 / 生產 / 管理員不同角色
+
+
+2. 登入與角色
+目前角色大致有三種：
+	•	Admin
+	•	Warehouse
+	•	Production
+
+不同角色可看到的頁面不同：
+	•	Warehouse：偏重 Inbound / Turnover / Outbound / Map / Zebra
+	•	Production：偏重 MES
+	•	Admin：全部都能看
+
+3. 系統主要頁面
+
+網站主功能分頁大致是：
+	•	Dashboard
+	•	Inbound
+	•	Turnover List
+	•	MES
+	•	Outbound
+	•	Live Map
+	•	Zebra Scanner
+	•	Reusable Containers
+
+這些頁面是整個流程的不同階段。 
+
+4. Inbound 流程
+
+4.1 倉庫人員先輸入入庫項目
+
+在 Inbound 頁面，倉庫人員可以貼上多筆條碼/桶號，放進待上架清單。 
+
+系統會做幾件事：
+	•	去掉重複項目
+	•	檢查是否已在庫存中
+	•	放到 pending list
+
+這時候這些項目還沒真正上架到貨架，只是待處理。
+
+
+4.2 上架方式有兩種
+
+A. 自動分配
+
+選區域後，系統自動找空位，依序上架到 North Warehouse 的 shelf。
+
+B. 手動指定
+
+使用者點選待上架項目，再點地圖上的空貨架，手動放入。
+
+
+4.3 上架後會發生什麼
+
+系統會更新：
+
+也就是說：
+	•	貨架目前放了什麼
+	•	誰在什麼時間做了上架
+
+都會被記錄。 
+
+5. Live Map 流程
+
+Live Map 是整個倉庫貨架的視覺化地圖。
+你可以切 North / South Warehouse，也可以切 zone。 
+
+它的功能是：
+	•	看哪些貨架空著
+	•	哪些貨架有東西
+	•	某些目標貨架高亮
+	•	搭配 Inbound / Outbound / Turnover 進行選貨架與查貨
+
+6. Turnover 流程
+
+Turnover 是倉庫把包材/棧板從倉庫領出，交給生產前的中間區域。
+
+6.1 從 Inbound 貨架轉到 Turnover
+
+在 North Warehouse 裡，倉庫人員可以選已上架的包材，轉移到 Turnover。 
+
+這代表：
+	•	該包材不再留在北邊倉庫
+	•	改由生產流程接手
+
+系統會記錄：
+	•	從貨架移出
+	•	進入 turnover list
+
+6.2 FIFO / 智能選料
+
+Turnover 裡也有類似先進先出的邏輯。
+系統可依類別挑選較舊的庫存。 
+
+這代表這不只是單純搬資料，而是有生產備料邏輯。
+
+6.3 Turnover 裡的兩種情況
+
+這裡是你系統一個非常重要的分支：
+
+情況 A：單一包材
+
+若轉進 turnover 的是一般桶號，就直接進正常生產流程。
+
+情況 B：棧板
+
+如果轉進 turnover 的是符合 pallet_barcode_rules 的棧板條碼，系統會進入 拆棧板模式。 
+
+7. External Cleaning / 拆棧板流程
+
+這是系統裡最關鍵的流程之一。
+
+7.1 系統如何判斷是不是棧板
+
+不是看前端寫死，而是讀資料庫的 pallet_barcode_rules。 
+
+例如：
+	•	ADT- → 每棧板 4 桶
+	•	AZAP- → 每棧板 4 桶
+
+只要 turnover 裡的條碼前綴符合規則，系統就知道這是棧板。
+
+7.2 棧板拆分流程
+
+當倉庫人員開始 External Cleaning 時：
+	1.	先掃棧板號碼
+	2.	系統確認這個棧板在當前 turnover 清單裡
+	3.	再依規則掃描子包材
+	4.	每掃一個子包材，就記錄到這個棧板底下
+	5.	掃滿規定數量，例如 4 個
+	6.	這個棧板就算拆分完成
+	7.	接著可以再掃下一個棧板
+
+也就是說，這個階段棧板本身不再是未來 MES 的主要單位，真正進入 MES 的是拆出來的子包材。
+
+7.3 拆分後資料如何追蹤
+
+系統會把：
+	•	母棧板
+	•	子包材條碼
+
+寫到 pallet_container_map 這種對應表裡。 
+
+所以之後你可以回查：
+	•	某個棧板裡原本有哪些子包材
+	•	某個子包材最初是從哪個棧板拆出來的
+
+8. 建立 MES Batch 的流程
+
+當 Turnover / External Cleaning 完成後，系統會建立一個生產批次。 
+
+這裡會產生兩層資料：
+
+A. production_batches
+
+批次頭資料，例如：
+	•	batch no
+	•	material code
+	•	status
+	•	total containers
+
+B. production_containers
+
+這個 batch 底下有哪些桶/包材參與生產。
+
+所以從這一刻開始，MES 不再以棧板為主，而是以：
+	•	batch
+	•	containers
+
+為主。
+
+
+9. Material Code 與流程判斷
+
+你的系統不是固定流程，而是 依 material code 決定流程。 
+
+資料來源是：
+	•	material_master
+	•	material_process_steps
+
+意思是：
+	•	某個包材可以走 5 站
+	•	某個包材也可能只走 3 站
+
+例如可能是：
+	•	AED → 1,2,3,4,5
+	•	OWT → 3,4,5
+
+系統會依 material_process_steps 算出這個 batch 應該有哪些步驟。
+
+10. MES 主流程
+
+MES 是網站的生產區。
+
+畫面上會看到三個主要區塊：
+	•	Pending
+	•	In Processing
+	•	Completed
+
+
+10.1 Pending
+
+這裡顯示還沒開始正式 MES 的批次。
+來源是 turnover / external cleaning 完成後新建好的 batch。 
+
+你前面也有修過，這裡應該顯示的是：
+	•	真正包材名稱 / material
+	•	quantity
+而不是只顯示 pallet。
+
+10.2 In Processing
+
+開始之後，batch 會進入製程中的看板。
+這裡會顯示：
+	•	目前 step
+	•	progress
+	•	batch no
+	•	quantity
+
+10.3 Completed
+
+當 batch 所有步驟完成後，會進 Completed。
+接著可以轉到 Outbound。
+
+
+11. MES 各步驟流程
+
+你的 MES 是 wizard 式流程。
+
+11.1 Step 1：External / Int. Cleaning
+
+依你目前包材流程設定，有些包材需要 external cleaning，有些直接進 int. cleaning。 
+
+這一步通常是掃描桶號驗證，確認每一桶確實進入這個製程。
+
+
+11.2 Step 2：Filling
+
+這一步需要填重量資料，例如：
+	•	empty weight
+	•	setting weight
+	•	filling weight
+
+每一桶都要個別記錄。 
+
+11.3 Step 3：Dump Test
+
+這一步同樣是逐桶驗證。
+
+11.4 Step 4：Packaging
+
+這一步是另一個關鍵。
+
+在這裡：
+	•	生產人員完成包裝
+	•	並把已完成的子包材重新組到新的棧板
+
+12. Packaging 重新組棧板流程
+
+這是系統另一個核心邏輯。
+
+12.1 為什麼要重組
+
+前面進入 MES 時，棧板已被拆掉，MES 操作的是單一包材。
+但出貨與南區上架又希望以棧板管理，所以在 Packaging 要重新組棧板。
+
+
+12.2 包裝時怎麼做
+
+生產人員在 Packaging 會：
+	1.	輸入新的棧板號碼
+	2.	掃描已完成的桶號
+	3.	系統把這些桶綁到新棧板
+
+而且你目前要求：
+
+一個新棧板最多只能放 4 桶
+
+所以流程變成：
+	•	新棧板 A 放 4 桶
+	•	滿了之後，必須輸入下一個新棧板
+	•	再放下一批 4 桶
+
+這邏輯你已經要求修進去。
+所以一個 batch 可能最後會拆成：
+	•	2 個 outbound pallets
+	•	每個 pallet 各 4 桶
+
+
+12.3 包裝完成後資料怎麼記
+
+系統會把：
+	•	新棧板號碼
+	•	哪些已完成包材屬於這個新棧板
+
+寫進 pallet_container_map 類型的資料。 
+
+所以可以追溯：
+	•	這個 outbound pallet 裡有哪 4 桶
+	•	這 4 桶原本從哪個 inbound pallet 拆出
+	•	它們屬於哪個 batch
+
+
+13. Turnover Completed / Ready to Outbound
+
+當 Packaging 完成後，batch 會進入完成狀態，並且會顯示成新的棧板。 
+
+你前面也特別要求修過顯示邏輯：
+	•	這裡不應顯示整個 batch 總量
+	•	每個新棧板應各自顯示數量，例如 4
+	•	不要一直顯示 pallet 當材料名稱
+	•	應顯示真正包材名稱
+
+14. Outbound 流程
+
+Outbound 是南區倉庫 / 出貨區流程。
+
+
+14.1 待放置到 South Warehouse
+
+當生產完成後，成品棧板會先進到待上架清單。
+倉庫人員要把它們放到 South Warehouse 的 shelf。
+
+14.2 South Warehouse 上架
+
+方式類似 Inbound：
+	•	可選待放置的項目
+	•	點選南區空貨架
+	•	完成放置
+
+14.3 出貨
+
+Outbound 頁面可根據：
+	•	batch no
+	•	barcode
+	•	地圖點選
+
+選出要出貨的項目。 
+
+出貨後系統會：
+	•	從 shelf 移出
+	•	記錄 history
+	•	更新 reusable lifecycle
+
+15. Reusable Container Tracking
+
+這是你系統比較特別的一塊。
+
+15.1 使用規則
+
+你可以在 recycled_container_rules 設定：
+	•	哪些前綴是可重複使用容器
+	•	最大使用次數
+	•	幾次開始警告
+
+15.2 追蹤內容
+
+系統會在容器進入特定步驟、出貨後，累計使用次數，並追蹤狀態，例如：
+	•	in plant
+	•	ready to ship
+	•	at customer
+
+15.3 顯示條件
+
+你也要求過：
+	•	如果沒有設定生命週期規則，就不要顯示追蹤表
+	•	英文模式要顯示英文，不要混中文
+
+這些都屬於 Reusable 模組的一部分。
+
+16. Zebra Scanner 模式
+
+Zebra Scanner 頁面是給掃描槍快速輸入使用。 
+
+它的作用比較像：
+	•	接收掃描
+	•	透過 cloud_scanner / scanner relay 把資料送到 iPad 或目前頁面
+
+這是為了讓現場設備操作更順。
+
+17. Dashboard
+
+Dashboard 主要顯示總覽資訊，例如：
+	•	North Warehouse 使用狀況
+	•	South Warehouse 使用狀況
+	•	生產中的批次
+	•	utilization / capacity
+
+這比較是管理與概覽用途。
+
+18. 系統中的主要資料流
+
+如果把整個網站濃縮成一條實物流，你的流程就是：
+
+入庫階段
+
+包材 / 棧板進來
+→ 上架到 North Warehouse
+
+領料階段
+
+從 North Warehouse 領出
+→ 進 Turnover
+
+拆分階段
+
+如果是棧板
+→ External Cleaning 先拆棧板
+→ 變成獨立子包材
+
+生產階段
+
+子包材進 MES
+→ Int. Cleaning
+→ Filling
+→ Dump Test
+→ Packaging
+
+重組階段
+
+Packaging 時
+→ 每 4 桶組成一個新棧板
+
+出貨前倉儲
+
+新棧板進 South Warehouse
+
+出貨階段
+
+South Warehouse 出貨給客戶
+
+這就是你網站的核心生命週期。
